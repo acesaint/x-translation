@@ -2,7 +2,7 @@
 // @name         X-Translation
 // @name:zh-CN   X-Translation · 本地大模型中英互译
 // @namespace    X-Translation
-// @version      1.4.0
+// @version      1.4.1
 // @description  按 Alt+D 调本地 llama.cpp 或远程大模型（OpenAI 兼容）做中英互译：流式输出，配置方案一键切换，输入框就地替换，网页划词弹出译文卡片
 // @author       ACExxXxx
 // @match        *://*/*
@@ -373,6 +373,15 @@
     inflight = null;
   }
 
+  // 服务地址归一：兼容 base URL 填法（如 https://api.deepseek.com/v1），自动补全到标准路径。
+  // 已填完整路径的原样保留，尾斜杠统一剥掉
+  function normalizeEndpoint(u) {
+    var s = String(u || '').trim().replace(/\/+$/, '');
+    if (!s) return '';
+    if (/\/chat\/completions$/.test(s)) return s;
+    return s + '/chat/completions';
+  }
+
   function portOf(u) {
     var m = String(u).match(/:(\d+)/);
     return m ? m[1] : '服务';
@@ -539,11 +548,15 @@
   }
 
   function translateText(text, onDelta) {
-    var url = String(CFG.endpoint || '').trim();
+    var url = normalizeEndpoint(CFG.endpoint);
     if (!url) return Promise.reject(new Error('请先在设置里填写服务地址'));
 
     var headers = { 'Content-Type': 'application/json' };
     if (CFG.apiKey) headers['Authorization'] = 'Bearer ' + CFG.apiKey;
+
+    // cache_prompt 是 llama.cpp 专属的 KV 缓存优化字段；vLLM 等严格服务端会整单拒收（400
+    // invalid_request），仅对本机 llama.cpp 携带
+    var isLocal = /^https?:\/\/(localhost|127\.0\.0\.1)(:|\/|$)/.test(url);
 
     var payload = {
       model: CFG.model,
@@ -555,8 +568,8 @@
       top_p: 0.8,          // 对齐服务端 --top-p 0.8
       max_tokens: Math.max(256, Number(CFG.maxTokens) || 4096),
       stream: true,        // 流式：首字 ~0.3s 出，边生成边读，体验延迟 = 首字时间
-      cache_prompt: true
     };
+    if (isLocal) payload.cache_prompt = true;
 
     var tmo = Math.max(3000, Number(CFG.timeout) || 60000);
     var bodyStr = JSON.stringify(payload);
@@ -889,7 +902,7 @@
    * ------------------------------------------------------------------ */
 
   var SETTINGS_FIELDS = [
-    { k: 'endpoint', label: '服务地址（OpenAI 兼容）', type: 'text', full: true, ph: 'http://localhost:8765/v1/chat/completions', hint: '远程接口（如 api.deepseek.com）首次调用时 Tampermonkey 会弹跨域授权，选「总是允许」即可' },
+    { k: 'endpoint', label: '服务地址（OpenAI 兼容）', type: 'text', full: true, ph: 'http://localhost:8765/v1/chat/completions', hint: '填到 /v1 即可（自动补全 /chat/completions）；远程接口首次调用时 Tampermonkey 会弹跨域授权，选「总是允许」' },
     { k: 'model', label: '模型名称', type: 'text', full: true, ph: 'Hy-MT2-1.8B-Q4_K_M.gguf' },
     { k: 'apiKey', label: 'API Key（llama.cpp 默认不需要，留空即可）', type: 'password', full: true },
     { k: 'hotkey', label: '主快捷键', type: 'hotkey', full: true, hint: '点进输入框后直接按下组合键，至少要有一个修饰键（Alt / Ctrl / Cmd / Shift）' },
