@@ -2,7 +2,7 @@
 // @name         X-Translation
 // @name:zh-CN   X-Translation · 本地大模型中英互译
 // @namespace    X-Translation
-// @version      1.4.2
+// @version      1.4.3
 // @description  按 Alt+D 调本地 llama.cpp 或远程大模型（OpenAI 兼容）做中英互译：流式输出，配置方案一键切换，输入框就地替换，网页划词弹出译文卡片
 // @author       ACExxXxx
 // @match        *://*/*
@@ -10,8 +10,7 @@
 // @grant        GM_getValue
 // @grant        GM_setValue
 // @grant        GM_registerMenuCommand
-// @connect      localhost
-// @connect      127.0.0.1
+// @connect      *
 // @homepageURL  https://github.com/acesaint/x-translation
 // @supportURL   https://github.com/acesaint/x-translation/issues
 // @updateURL    https://raw.githubusercontent.com/acesaint/x-translation/main/X-Translation.user.js
@@ -386,9 +385,19 @@
     return s + '/chat/completions';
   }
 
-  function portOf(u) {
-    var m = String(u).match(/:(\d+)/);
-    return m ? m[1] : '服务';
+  // 端点身份标签：从 URL 解析 host[:port]（URL authority 自带端口），错误信息里如实显示目标
+  function endpointLabel(u) {
+    var m = String(u).match(/^https?:\/\/([^\/?#]+)/i);
+    return m ? m[1] : String(u).slice(0, 40);
+  }
+
+  // 网络层失败错误：按端点身份分层陈述——本地给 llama.cpp 检查提示，远程如实告知
+  // "fetch 与备用通道均失败" 并给出排查路径（最常见：TM 未放行该域跨域请求）
+  function netFailError(u) {
+    if (/^https?:\/\/(localhost|127\.0\.0\.1)(:|\/|$)/.test(u)) {
+      return new Error('连不上本地服务，请确认 llama.cpp 已在 ' + endpointLabel(u) + ' 运行');
+    }
+    return new Error('连不上 ' + endpointLabel(u) + '：fetch 与备用通道均失败。常见原因：Tampermonkey 未放行该域跨域请求（TM 图标 → 仪表盘 → 本脚本 → 设置中检查域名权限），或网络不可达');
   }
 
   // 从非流式 JSON 响应取 { raw, truncated }；兼容"全量 SSE 文本"（异常路径的最后一道防线）
@@ -535,7 +544,7 @@
             try { resolve(parseFull(res.responseText)); }
             catch (e) { reject(new Error('服务返回的不是 JSON（HTTP ' + res.status + '）')); }
           },
-          onerror: function () { reject(new Error('连不上本地服务，请确认 llama.cpp 已在 ' + portOf(url) + ' 端口运行')); },
+          onerror: function () { reject(netFailError(url)); },
           ontimeout: function () { reject(new Error('请求超时（' + tmo + ' ms），模型可能正忙')); },
           onabort: function () { reject(new DOMException('请求已取消', 'AbortError')); }
         });
@@ -592,7 +601,7 @@
         if (ctrl.signal.aborted) throw err;   // 超时 / 主动取消，不走兜底
         if (err && err.noFallback) throw err; // 服务端明确应答（HTTP 错误 / 非 JSON），重试无意义
         if (typeof GM_xmlhttpRequest !== 'function') {
-          throw new Error('连不上本地服务，请确认 llama.cpp 已在 ' + portOf(url) + ' 端口运行');
+          throw netFailError(url);
         }
         // GM_xhr 收不到流式分块：兜底一律改发非流式请求，否则收到的是全量 SSE 文本
         var payloadNS = {};
