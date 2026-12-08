@@ -2,7 +2,7 @@
 // @name         X-Translation
 // @name:zh-CN   X-Translation · 本地大模型中英互译
 // @namespace    X-Translation
-// @version      1.4.1
+// @version      1.4.2
 // @description  按 Alt+D 调本地 llama.cpp 或远程大模型（OpenAI 兼容）做中英互译：流式输出，配置方案一键切换，输入框就地替换，网页划词弹出译文卡片
 // @author       ACExxXxx
 // @match        *://*/*
@@ -113,6 +113,10 @@
 
   function applyProfile(pf) {
     PF_KEYS.forEach(function (k) { CFG[k] = pf[k] || DEFAULTS[k] || ''; });
+    // 切换是决定性的全局动作：挂起的草稿定时器与旧草稿一律作废，
+    // 否则设置面板重开时会显示旧值，一次「保存」就把切换静默回滚
+    if (typeof draftTimer !== 'undefined' && draftTimer) { clearTimeout(draftTimer); draftTimer = null; }
+    writeRaw('draft', null);
     return saveCfg();
   }
 
@@ -929,9 +933,14 @@
 
     var profiles = readProfiles();
 
+    // 当前正在使用的方案标 ★（endpoint+model 均匹配），消除"到底切没切成功"的疑惑
+    function pfMark(p) {
+      return (p && p.endpoint === CFG.endpoint && p.model === CFG.model) ? '\u2605 ' : '';
+    }
+
     function pfOptionsHtml() {
       return profiles.length
-        ? profiles.map(function (p, i) { return '<option value="' + i + '">' + escapeHtml(p.name) + '</option>'; }).join('')
+        ? profiles.map(function (p, i) { return '<option value="' + i + '">' + escapeHtml(pfMark(p) + p.name) + '</option>'; }).join('')
         : '<option value="">（暂无方案）</option>';
     }
 
@@ -1075,9 +1084,7 @@
       function done() { testBtn.disabled = false; testBtn.style.opacity = ''; }
       translateText('你好，世界').then(function (r) {
         res.style.color = '#248a3d';
-        res.textContent = '成功：' + r.out.slice(0, 40) + '（' + (r.ms / 1000).toFixed(1) + 's）';
-        saveCfg();
-        writeRaw('draft', null);   // 测试通过 = 当前表单可用，顺手转正并清草稿
+        res.textContent = '测试通过：' + r.out.slice(0, 40) + '（' + (r.ms / 1000).toFixed(1) + 's）· 点「保存」生效';
         done();
       }).catch(function (err) {
         res.style.color = '#d70015';
@@ -1162,6 +1169,12 @@
   }
 
   function closeSettings() {
+    // 冲刷 350ms 防抖窗口内还没落盘的最后几次输入，保证 ✕ 关闭后草稿=表单终态
+    if (draftTimer) {
+      clearTimeout(draftTimer);
+      draftTimer = null;
+      if (UI.maskEl) { try { writeRaw('draft', { ts: Date.now(), form: collectForm(UI.maskEl) }); } catch (e) {} }
+    }
     if (UI.maskEl) {
       UI.maskEl.remove();
       UI.maskEl = null;
@@ -1287,6 +1300,8 @@
     GM_registerMenuCommand('X-Translation · 切换方案', function () {
       var list = readProfiles();
       if (!list.length) { UI.pill('暂无方案：先在设置里「存为方案」', 3000); return; }
+      // 面板开着时切换：先自动关闭，防表单旧值与新配置脱节后被「保存」覆盖回去
+      if (UI.maskEl) closeSettings();
       var idx = (Number(readRaw('pfIdx')) || 0) % list.length;
       var pf = list[idx];
       writeRaw('pfIdx', (idx + 1) % list.length);
